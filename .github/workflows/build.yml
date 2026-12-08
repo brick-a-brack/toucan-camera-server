@@ -21,7 +21,7 @@ env:
   # the runtime so the packaged artifact is actually runnable. Staging is
   # best-effort: leaving this empty just skips it (no Nikon runtime in the zip).
   # TODO: set to the hosted Nikon SDK archive URL (or wire a secret) to ship it.
-  NIKON_SDK_URL: "https://uploads.brickfilms.com/files/1/cd8a665a-s-sdkz-200bf-allin-1.zip"
+  NIKON_SDK_URL: "https://uploads.brickfilms.com/files/1/525b81bc-s-sdkz-210bf-allin.zip"
   # libgphoto2 is compiled from source (the OS packages are often outdated).
   # Pin a branch, tag, or full commit SHA of github.com/gphoto/libgphoto2.
   LIBGPHOTO2_REF: "7fc007d0ba6b52b8608da7b46920ae2416a94358"
