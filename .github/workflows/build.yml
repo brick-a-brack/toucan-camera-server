@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
 
 env:
-  CANON_EDSDK_MACOS_URL: "https://uploads.brickfilms.com/files/1/29d5aec8-edsdkv132010m.zip"
-  CANON_EDSDK_WINDOWS_URL: "https://uploads.brickfilms.com/files/1/a3039b9f-edsdkv132010w.zip"
-  CANON_EDSDK_LINUX_URL: "https://uploads.brickfilms.com/files/1/a0d2f38c-edsdkv132010l.zip"
+  CANON_EDSDK_MACOS_URL: "https://uploads.brickfilms.com/files/1/81069c7e-edsdkv132110m.zip"
+  CANON_EDSDK_WINDOWS_URL: "https://uploads.brickfilms.com/files/1/205cdcd2-edsdkv132110w.zip"
+  CANON_EDSDK_LINUX_URL: "https://uploads.brickfilms.com/files/1/127513f5-edsdkv132110l.zip"
   # Nikon Remote SDK (S-SDKZ-200BF-ALLIN) — a single multi-platform archive that
   # contains both Module/Mac (macOS) and Module/Win (Windows) runtimes. The macOS
   # and Windows jobs each extract only the part they need.
