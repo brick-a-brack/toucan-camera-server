@@ -47,6 +47,25 @@ case "$PLATFORM" in
   *) echo "ERROR: unknown platform '$PLATFORM' (want win64|mac|linux64pc)"; exit 1 ;;
 esac
 
+# extract_zip <zip> <dest> [member...] — unzip where available, 7-Zip otherwise:
+# the GitHub Windows image dropped unzip from its Git-bash, while 7z is on PATH
+# there. 7z is a native Windows binary, so its glued `-o<dir>` gets no MSYS path
+# conversion and needs an explicit Windows path.
+extract_zip() {
+  local zip="$1" dest="$2"; shift 2
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "$zip" "$@" -d "$dest"
+  elif command -v 7z >/dev/null 2>&1; then
+    mkdir -p "$dest"
+    if command -v cygpath >/dev/null 2>&1; then
+      zip="$(cygpath -w "$zip")"; dest="$(cygpath -w "$dest")"
+    fi
+    7z x -y -bso0 -bsp0 "-o$dest" "$zip" "$@"
+  else
+    echo "ERROR: neither unzip nor 7z is available"; exit 1
+  fi
+}
+
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -55,12 +74,12 @@ OUTER_ZIP="$TMP/sony_crsdk.zip"
 curl -fsSL "$URL" -o "$OUTER_ZIP"
 
 # 1. Outer archive -> the per-platform SDK zips.
-unzip -q -o "$OUTER_ZIP" -d "$TMP/outer"
+extract_zip "$OUTER_ZIP" "$TMP/outer"
 PLAT_ZIP="$(find "$TMP/outer" -name "$ZIP_GLOB" | head -1)"
 [ -n "$PLAT_ZIP" ] || { echo "ERROR: no platform zip matching $ZIP_GLOB in $OUTER_ZIP"; exit 1; }
 
 # 2. Platform zip -> RemoteCli.zip.
-unzip -q -o "$PLAT_ZIP" "RemoteCli.zip" -d "$TMP/plat"
+extract_zip "$PLAT_ZIP" "$TMP/plat" "RemoteCli.zip"
 REMOTECLI="$TMP/plat/RemoteCli.zip"
 [ -f "$REMOTECLI" ] || { echo "ERROR: RemoteCli.zip missing in $(basename "$PLAT_ZIP")"; exit 1; }
 
@@ -73,7 +92,7 @@ REMOTECLI="$TMP/plat/RemoteCli.zip"
 #    appears" bug. A full extraction has no wildcard/mangling ambiguity, and the
 #    find-based location tolerates layout differences between the per-platform
 #    RemoteCli samples.
-unzip -q -o "$REMOTECLI" -d "$TMP/sdk"
+extract_zip "$REMOTECLI" "$TMP/sdk"
 
 # Headers: the directory holding the SDK headers (CrDeviceProperty.h is one of them).
 HDR_H="$(find "$TMP/sdk" -name 'CrDeviceProperty.h' | head -1)"

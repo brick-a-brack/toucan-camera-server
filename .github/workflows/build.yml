@@ -358,8 +358,9 @@ jobs:
           Write-Host "Nikon Windows runtime staged into $dest"
 
       - name: Stage Sony Camera Remote SDK
-        # REQUIRED: Cr_Core.lib is linked at build time. Run under bash (Git for
-        # Windows ships unzip/curl) so the shared staging script works as elsewhere.
+        # REQUIRED: Cr_Core.lib is linked at build time. Run under bash so the
+        # shared staging script works as elsewhere (it falls back to 7z: the
+        # runner's Git-bash no longer ships unzip).
         shell: bash
         run: bash scripts/stage-sony-crsdk.sh "${{ env.SONY_CRSDK_URL }}" win64
 
