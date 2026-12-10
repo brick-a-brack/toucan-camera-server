@@ -2,6 +2,30 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+
+/// The profile directory (`target/[<triple>/]<profile>`), where the final
+/// binary lands and where vendor runtimes must be copied next to it.
+///
+/// Derived from `OUT_DIR` as the parent of its nearest `build` ancestor, never
+/// by a fixed number of levels: Cargo's build-dir layout changed from
+/// `<profile>/build/<pkg>-<hash>/out` to `<profile>/build/<pkg>/<hash>/out`,
+/// and a fixed `.ancestors().nth(3)` then silently resolved to
+/// `<profile>/build`, so every runtime was staged one level too deep and the
+/// packaging steps could not find it.
+fn profile_dir_of(out_dir: &Path) -> Option<PathBuf> {
+    out_dir
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "build"))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+}
+
+fn profile_dir() -> PathBuf {
+    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set");
+    profile_dir_of(Path::new(&out_dir))
+        .unwrap_or_else(|| panic!("unexpected OUT_DIR structure: {out_dir}"))
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=external/EDSDK");
     println!("cargo:rerun-if-changed=src/backends/webcam_macos/bridge.m");
@@ -250,12 +274,7 @@ fn sony_lib_dir(manifest_dir: &str, target: &str) -> String {
 /// Copies Cr_Core + the monitor_protocol libs and the CrAdapter/ plugin dir next
 /// to the produced binary (skipping the Windows import lib). Best-effort.
 fn copy_sony_runtime(libdir: &str, target: &str) {
-    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set");
-    let profile_dir = Path::new(&out_dir)
-        .ancestors()
-        .nth(3)
-        .expect("unexpected OUT_DIR structure")
-        .to_path_buf();
+    let profile_dir = profile_dir();
 
     let src = Path::new(libdir);
     let entries = match std::fs::read_dir(src) {
@@ -318,12 +337,7 @@ fn copy_sony_runtime(libdir: &str, target: &str) {
 /// global scope); Sony's dlopen("libusb-1.0.so") then dedups to that same object
 /// instead of mapping a second libusb. Best-effort: needs patchelf.
 fn unify_libusb_soname() {
-    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set");
-    let profile_dir = Path::new(&out_dir)
-        .ancestors()
-        .nth(3)
-        .expect("unexpected OUT_DIR structure")
-        .to_path_buf();
+    let profile_dir = profile_dir();
 
     const OLD: &str = "libusb-1.0.so.0"; // the bundled gphoto2 libusb SONAME/file
     const NEW: &str = "libusb-1.0.so"; // the SONAME Sony's Cr_Core dlopen's
@@ -406,29 +420,35 @@ fn patchelf(args: &[&str], file: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Root folder of the vendored Canon EDSDK, without its platform suffix
+/// (`W` Windows, `M` macOS, `L` Linux) — e.g. `external/EDSDK/EDSDKv132110W`.
+/// Canon names the archive's top-level folder after the SDK version, so this
+/// must be bumped together with the `CANON_EDSDK_*_URL`s in the CI workflow.
+const EDSDK_DIR: &str = "external/EDSDK/EDSDKv132110";
+
 fn link_canon_sdk(manifest_dir: &str) {
     let target = std::env::var("TARGET").unwrap_or_default();
 
     if target.contains("windows") {
         println!(
-            "cargo:rustc-link-search=native={}/external/EDSDK/EDSDKv132010W/Windows/EDSDK_64/Library",
+            "cargo:rustc-link-search=native={}/{EDSDK_DIR}W/Windows/EDSDK_64/Library",
             manifest_dir
         );
         println!("cargo:rustc-link-lib=EDSDK");
     } else if target.contains("apple") {
         println!(
-            "cargo:rustc-link-search=framework={}/external/EDSDK/EDSDKv132010M",
+            "cargo:rustc-link-search=framework={}/{EDSDK_DIR}M",
             manifest_dir
         );
         println!("cargo:rustc-link-lib=framework=EDSDK");
         println!(
-            "cargo:rustc-link-arg=-Wl,-rpath,{}/external/EDSDK/EDSDKv132010M",
+            "cargo:rustc-link-arg=-Wl,-rpath,{}/{EDSDK_DIR}M",
             manifest_dir
         );
     } else if target.contains("linux") {
         let arch_dir = canon_linux_arch_dir(&target);
         println!(
-            "cargo:rustc-link-search=native={}/external/EDSDK/EDSDKv132010L/Linux/EDSDK/Library/{}",
+            "cargo:rustc-link-search=native={}/{EDSDK_DIR}L/Linux/EDSDK/Library/{}",
             manifest_dir, arch_dir
         );
         println!("cargo:rustc-link-lib=EDSDK");
@@ -457,15 +477,10 @@ fn copy_canon_dlls(manifest_dir: &str) {
         return;
     }
 
-    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set");
-    let profile_dir = Path::new(&out_dir)
-        .ancestors()
-        .nth(3)
-        .expect("unexpected OUT_DIR structure")
-        .to_path_buf();
+    let profile_dir = profile_dir();
 
     let dll_src = Path::new(manifest_dir)
-        .join("external/EDSDK/EDSDKv132010W/Windows/EDSDK_64/Dll");
+        .join(format!("{EDSDK_DIR}W/Windows/EDSDK_64/Dll"));
 
     for dll in &["EDSDK.dll", "EdsImage.dll"] {
         let src = dll_src.join(dll);
@@ -486,16 +501,11 @@ fn copy_canon_so(manifest_dir: &str) {
         return;
     }
 
-    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set");
-    let profile_dir = Path::new(&out_dir)
-        .ancestors()
-        .nth(3)
-        .expect("unexpected OUT_DIR structure")
-        .to_path_buf();
+    let profile_dir = profile_dir();
 
     let arch_dir = canon_linux_arch_dir(&target);
     let src = Path::new(manifest_dir)
-        .join("external/EDSDK/EDSDKv132010L/Linux/EDSDK/Library")
+        .join(format!("{EDSDK_DIR}L/Linux/EDSDK/Library"))
         .join(arch_dir)
         .join("libEDSDK.so");
     let dst = profile_dir.join("libEDSDK.so");
@@ -550,12 +560,7 @@ fn copy_nikon_runtime(manifest_dir: &str) {
         return;
     }
 
-    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set");
-    let profile_dir = Path::new(&out_dir)
-        .ancestors()
-        .nth(3)
-        .expect("unexpected OUT_DIR structure")
-        .to_path_buf();
+    let profile_dir = profile_dir();
 
     // The CFBundle (copied recursively, preserving its internal structure).
     copy_tree(
@@ -618,12 +623,7 @@ fn copy_nikon_runtime_windows(manifest_dir: &str) {
         return;
     }
 
-    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set");
-    let profile_dir = Path::new(&out_dir)
-        .ancestors()
-        .nth(3)
-        .expect("unexpected OUT_DIR structure")
-        .to_path_buf();
+    let profile_dir = profile_dir();
 
     for name in [
         "ControlServiceLayer.dll",
@@ -836,12 +836,7 @@ fn copy_gphoto2_bundle() {
         }
     };
 
-    let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set");
-    let profile_dir = Path::new(&out_dir)
-        .ancestors()
-        .nth(3)
-        .expect("unexpected OUT_DIR structure")
-        .to_path_buf();
+    let profile_dir = profile_dir();
 
     let lib_ext = if is_mac { "dylib" } else { "so" };
     let camlibs_dir = locate_camlibs(&libdir);
@@ -996,7 +991,7 @@ fn ldd_library_path() -> Option<String> {
     let current = std::env::var("LD_LIBRARY_PATH").ok()?;
     let profile_dir = std::env::var("OUT_DIR")
         .ok()
-        .and_then(|d| Path::new(&d).ancestors().nth(3).map(Path::to_path_buf))?;
+        .and_then(|d| profile_dir_of(Path::new(&d)))?;
     let deps_dir = profile_dir.join("deps");
     let kept: Vec<&str> = current
         .split(':')

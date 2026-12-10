@@ -86,7 +86,7 @@ The API is protected by a bearer token (`auth.rs`: `Authorization: Bearer <token
   - `kEdsPropID_WhiteBalance`        = `0x00000106`
   - `kEdsPropID_ColorTemperature`    = `0x00000107`
   - `kEdsPropID_Evf_OutputDevice`    = `0x00000500`
-- **Do not guess property IDs** — always verify in `external/EDSDK/EDSDKv132010W/Windows/EDSDK/Header/EDSDKTypes.h`.
+- **Do not guess property IDs** — always verify in `external/EDSDK/EDSDKv132110W/Windows/EDSDK/Header/EDSDKTypes.h`.
 
 ### Live view & streaming
 - Live view is served as MJPEG over HTTP (`multipart/x-mixed-replace; boundary=frame`).
@@ -262,10 +262,10 @@ DELETE /peers/{id}                   — remove a peer (204, or 404 if unknown)
 
 ## Canon SDK
 - SDK files live in `external/EDSDK/` (git-ignored).
-- Windows 64-bit library: `external/EDSDK/EDSDKv132010W/Windows/EDSDK_64/Library/EDSDK.lib`
-- Windows 64-bit DLL: `external/EDSDK/EDSDKv132010W/Windows/EDSDK_64/Dll/EDSDK.dll`
-- **Official API documentation (PDF)**: `external/EDSDK/EDSDKv132010W/Document/EDSDK_API_EN.pdf`
-- **Header files** (property IDs, enums, structs): `external/EDSDK/EDSDKv132010W/Windows/EDSDK/Header/`
+- Windows 64-bit library: `external/EDSDK/EDSDKv132110W/Windows/EDSDK_64/Library/EDSDK.lib`
+- Windows 64-bit DLL: `external/EDSDK/EDSDKv132110W/Windows/EDSDK_64/Dll/EDSDK.dll`
+- **Official API documentation (PDF)**: `external/EDSDK/EDSDKv132110W/Document/EDSDK_API_EN.pdf`
+- **Header files** (property IDs, enums, structs): `external/EDSDK/EDSDKv132110W/Windows/EDSDK/Header/`
 - `build.rs` links the SDK library and copies the DLLs to the build output directory automatically.
 - Always verify property IDs, error codes, and struct layouts against the header files or PDF before implementing.
 
