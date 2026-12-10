@@ -406,29 +406,35 @@ fn patchelf(args: &[&str], file: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Root folder of the vendored Canon EDSDK, without its platform suffix
+/// (`W` Windows, `M` macOS, `L` Linux) — e.g. `external/EDSDK/EDSDKv132110W`.
+/// Canon names the archive's top-level folder after the SDK version, so this
+/// must be bumped together with the `CANON_EDSDK_*_URL`s in the CI workflow.
+const EDSDK_DIR: &str = "external/EDSDK/EDSDKv132110";
+
 fn link_canon_sdk(manifest_dir: &str) {
     let target = std::env::var("TARGET").unwrap_or_default();
 
     if target.contains("windows") {
         println!(
-            "cargo:rustc-link-search=native={}/external/EDSDK/EDSDKv132010W/Windows/EDSDK_64/Library",
+            "cargo:rustc-link-search=native={}/{EDSDK_DIR}W/Windows/EDSDK_64/Library",
             manifest_dir
         );
         println!("cargo:rustc-link-lib=EDSDK");
     } else if target.contains("apple") {
         println!(
-            "cargo:rustc-link-search=framework={}/external/EDSDK/EDSDKv132010M",
+            "cargo:rustc-link-search=framework={}/{EDSDK_DIR}M",
             manifest_dir
         );
         println!("cargo:rustc-link-lib=framework=EDSDK");
         println!(
-            "cargo:rustc-link-arg=-Wl,-rpath,{}/external/EDSDK/EDSDKv132010M",
+            "cargo:rustc-link-arg=-Wl,-rpath,{}/{EDSDK_DIR}M",
             manifest_dir
         );
     } else if target.contains("linux") {
         let arch_dir = canon_linux_arch_dir(&target);
         println!(
-            "cargo:rustc-link-search=native={}/external/EDSDK/EDSDKv132010L/Linux/EDSDK/Library/{}",
+            "cargo:rustc-link-search=native={}/{EDSDK_DIR}L/Linux/EDSDK/Library/{}",
             manifest_dir, arch_dir
         );
         println!("cargo:rustc-link-lib=EDSDK");
@@ -465,7 +471,7 @@ fn copy_canon_dlls(manifest_dir: &str) {
         .to_path_buf();
 
     let dll_src = Path::new(manifest_dir)
-        .join("external/EDSDK/EDSDKv132010W/Windows/EDSDK_64/Dll");
+        .join(format!("{EDSDK_DIR}W/Windows/EDSDK_64/Dll"));
 
     for dll in &["EDSDK.dll", "EdsImage.dll"] {
         let src = dll_src.join(dll);
@@ -495,7 +501,7 @@ fn copy_canon_so(manifest_dir: &str) {
 
     let arch_dir = canon_linux_arch_dir(&target);
     let src = Path::new(manifest_dir)
-        .join("external/EDSDK/EDSDKv132010L/Linux/EDSDK/Library")
+        .join(format!("{EDSDK_DIR}L/Linux/EDSDK/Library"))
         .join(arch_dir)
         .join("libEDSDK.so");
     let dst = profile_dir.join("libEDSDK.so");

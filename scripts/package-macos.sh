@@ -49,7 +49,7 @@ lipo -create \
 install_name_tool -add_rpath @executable_path "$OUT/toucan-camera-server"
 
 # Canon framework — only if present (SDK installed in CI)
-FRAMEWORK_SRC="external/EDSDK/EDSDKv132010M/EDSDK.framework"
+FRAMEWORK_SRC="external/EDSDK/EDSDKv132110M/EDSDK.framework"
 if [ -d "$FRAMEWORK_SRC" ]; then
   cp -R "$FRAMEWORK_SRC" "$OUT/"
 fi
