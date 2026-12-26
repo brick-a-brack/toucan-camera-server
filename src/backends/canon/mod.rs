@@ -55,9 +55,10 @@ const PROP_SAVE_TO: u32 = 0x0000000b;
 const SAVE_TO_HOST: u32 = 2;
 
 // ImageQuality is two 16-bit components: high word (bits 16-31) = 1st image,
-// low word (bits 0-15) = 2nd image. Each word is [size:8 | compression:8].
-// A RAW component is marked by compression byte 0x64; 0xff0f means "no image".
-const IQ_RAW_MARKER: u32 = 0x64; // compression byte value that denotes RAW
+// low word (bits 0-15) = 2nd image. Each word is [size:8 | format:4 | compression:4].
+// Format nibble: 1 = JPEG, 6 = RAW (0x64) / cRAW (0x63), 8 = HEIF.
+// 0xff0f means "no image".
+const IQ_FORMAT_JPEG: u32 = 0x1;
 const IQ_NO_IMAGE: u32 = 0xff0f; // "no second image" word (size 0xff, comp 0x0f)
 const IQ_DEFAULT_JPEG: i32 = 0x0013ff0f; // L JPEG Fine, JPEG-only (fallback)
 
@@ -751,17 +752,21 @@ fn find_camera_ref(device_id: &str) -> Result<EdsCameraRef, CameraError> {
     found.ok_or_else(|| CameraError::DeviceNotFound(device_id.to_string()))
 }
 
-/// Returns true when the ImageQuality code's first image component is RAW.
-fn image_quality_has_raw(code: i32) -> bool {
-    (code as u32 >> 16) & 0xFF == IQ_RAW_MARKER
+/// Returns true when the ImageQuality code produces JPEG only.
+///
+/// The first component is never JPEG in a RAW, cRAW or HEIF mode (with or
+/// without a companion JPEG), so its format alone settles it. Accepting JPEG
+/// rather than rejecting known formats keeps future ones out by default.
+fn is_jpeg_only_quality(code: i32) -> bool {
+    (code as u32 >> 20) & 0xF == IQ_FORMAT_JPEG
 }
 
 /// Force the connected camera into a JPEG-only ImageQuality.
 ///
-/// Some bodies are left set to RAW or RAW+JPEG, and host-side capture only
-/// downloads JPEG — a RAW-only setting makes `capture_photo` fail. If the
-/// current setting includes RAW, switch to a JPEG-only mode: keep the existing
-/// JPEG component when the camera is on RAW+JPEG, otherwise pick a supported
+/// Some bodies are left set to RAW, cRAW, HEIF or RAW+JPEG, and host-side
+/// capture only downloads JPEG — a RAW-only setting makes `capture_photo` fail.
+/// If the current setting is not JPEG-only, switch to one that is: keep the
+/// JPEG component when the camera is on (c)RAW+JPEG, otherwise pick a supported
 /// JPEG option from the property description (falling back to L JPEG Fine).
 ///
 /// Best-effort: any SDK error is logged and ignored so connect still succeeds.
@@ -781,16 +786,17 @@ fn force_jpeg_only_quality(camera_ref: EdsCameraRef) {
         return;
     }
 
-    if !image_quality_has_raw(current) {
+    if is_jpeg_only_quality(current) {
         return; // already JPEG-only, nothing to do
     }
 
     // Prefer keeping the camera's own JPEG component (RAW+JPEG → JPEG-only).
     let jpeg_word = (current as u32) & 0xFFFF;
-    let mut target = if jpeg_word != IQ_NO_IMAGE {
-        ((jpeg_word << 16) | IQ_NO_IMAGE) as i32
+    let companion = ((jpeg_word << 16) | IQ_NO_IMAGE) as i32;
+    let mut target = if is_jpeg_only_quality(companion) {
+        companion
     } else {
-        IQ_DEFAULT_JPEG
+        IQ_DEFAULT_JPEG // no second image, or a HEIF one
     };
 
     // Validate against the supported values; if our target is not offered,
@@ -800,7 +806,7 @@ fn force_jpeg_only_quality(camera_ref: EdsCameraRef) {
     if derr == EDS_ERR_OK && desc.num_elements > 0 {
         let options = &desc.prop_desc[..desc.num_elements as usize];
         if !options.contains(&target) {
-            match options.iter().copied().find(|&c| !image_quality_has_raw(c)) {
+            match options.iter().copied().find(|&c| is_jpeg_only_quality(c)) {
                 Some(jpeg) => target = jpeg,
                 None => {
                     eprintln!("canon: camera offers no JPEG-only ImageQuality; leaving as-is");
@@ -1069,9 +1075,8 @@ fn get_parameters_impl(
     ];
 
     let select_specs: &[Spec] = &[
-        // RAW-containing formats are excluded: capture returns only JPEG.
-        // All RAW codes have byte 2 == 0x64 (e.g. 0x0064ff0f, 0x00640013, …).
-        (ParameterType::ImageQuality,    PROP_IMAGE_QUALITY,     decode_image_quality, |c| !image_quality_has_raw(c)),
+        // RAW, cRAW and HEIF formats are excluded: capture returns only JPEG.
+        (ParameterType::ImageQuality,    PROP_IMAGE_QUALITY,     decode_image_quality, is_jpeg_only_quality),
         (ParameterType::WhiteBalance,    PROP_WHITE_BALANCE,     decode_wb,            |_| true),
         (ParameterType::ColorTemperature,PROP_COLOR_TEMPERATURE, decode_color_temp,    |_| true),
     ];
@@ -1925,5 +1930,35 @@ fn decode_ev(code: i32) -> String {
         -21 => "-2⅔".to_string(),
         -24 => "-3".to_string(),
         _   => format!("{code:+}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jpeg_qualities_are_kept_and_labelled() {
+        for code in [
+            0x0010ff0f, 0x0013ff0f, 0x0012ff0f, 0x0113ff0f, 0x0112ff0f, 0x0513ff0f,
+            0x0612ff0f, 0x0213ff0f, 0x0e13ff0f, 0x0e12ff0f, 0x0f13ff0f, 0x1013ff0f,
+        ] {
+            assert!(is_jpeg_only_quality(code), "{code:#010x}");
+            assert!(!decode_image_quality(code).starts_with("0x"), "{code:#010x}");
+        }
+    }
+
+    #[test]
+    fn raw_craw_and_heif_qualities_are_rejected() {
+        for code in [
+            0x0064ff0f, 0x00640013, 0x0164ff0f, 0x02640010, // RAW / MRAW / SRAW
+            // cRAW modes advertised by the EOS 850D
+            0x0063ff0f, 0x00630013, 0x00630012, 0x00630113, 0x00630112, 0x00630e13,
+            0x00630e12, 0x00630f13,
+            0x0080ff0f, 0x0083ff0f, 0x0e82ff0f, 0x00640083, 0x00630080, // HEIF
+            -1, // kEdsImageQuality_Unknown
+        ] {
+            assert!(!is_jpeg_only_quality(code), "{code:#010x}");
+        }
     }
 }
