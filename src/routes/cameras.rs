@@ -16,6 +16,7 @@ use tokio_stream::StreamExt;
 
 use serde::Deserialize;
 
+use crate::camera::rotation::{flip_jpeg, Flip};
 use crate::camera::{CameraBackend, CameraError, DeviceId, DeviceInfo, ParameterType};
 
 // ---------------------------------------------------------------------------
@@ -871,6 +872,31 @@ pub struct CaptureQuery {
     /// cancel out sensor noise. Kept as a raw string so a malformed value
     /// falls back to 1 instead of rejecting the request.
     frames: Option<String>,
+    /// Mirror the image left-right (`1` or `true`).
+    flip_x: Option<String>,
+    /// Mirror the image top-bottom (`1` or `true`).
+    flip_y: Option<String>,
+}
+
+/// Resolve a boolean query parameter: only `1` and `true` enable it.
+fn parse_flag(raw: Option<&str>) -> bool {
+    raw.is_some_and(|s| {
+        let s = s.trim();
+        s == "1" || s.eq_ignore_ascii_case("true")
+    })
+}
+
+/// Turn a burst into the JPEG to return: averaged when it holds several frames,
+/// then mirrored. A single unflipped shot is the camera's own JPEG, untouched.
+fn process_frames(mut frames: Vec<Vec<u8>>, flip: Flip) -> Result<Vec<u8>, String> {
+    if frames.len() > 1 {
+        return average_frames(&frames, flip);
+    }
+    let jpeg = frames.pop().unwrap_or_default();
+    if flip.is_none() {
+        return Ok(jpeg);
+    }
+    flip_jpeg(&jpeg, flip).map(|(out, _)| out)
 }
 
 /// Resolve the `frames` query parameter: absent, malformed or zero means 1
@@ -892,8 +918,9 @@ fn parse_frame_count(raw: Option<&str>) -> u32 {
 /// standard deviation by sqrt(N). All frames must share the same dimensions
 /// (a camera that changed resolution mid-burst is a hard error, not something
 /// to silently crop). The per-channel mean is truncated, matching the original
-/// JS implementation.
-fn average_frames(frames: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+/// JS implementation. `flip` is applied before the encode, so it costs no extra
+/// generation loss.
+fn average_frames(frames: &[Vec<u8>], flip: Flip) -> Result<Vec<u8>, String> {
     let first = frames
         .first()
         .ok_or_else(|| "no frame to merge".to_string())?;
@@ -903,6 +930,7 @@ fn average_frames(frames: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     let (width, height) = (acc.width(), acc.height());
 
     if frames.len() == 1 {
+        flip.apply(&mut acc);
         return encode_rgb_jpeg(&acc);
     }
 
@@ -930,6 +958,7 @@ fn average_frames(frames: &[Vec<u8>]) -> Result<Vec<u8>, String> {
         *out = (*sum / n) as u8;
     }
 
+    flip.apply(&mut acc);
     encode_rgb_jpeg(&acc)
 }
 
@@ -947,6 +976,10 @@ pub async fn capture_photo(
     Query(query): Query<CaptureQuery>,
 ) -> Response {
     let frame_count = parse_frame_count(query.frames.as_deref());
+    let flip = Flip {
+        x: parse_flag(query.flip_x.as_deref()),
+        y: parse_flag(query.flip_y.as_deref()),
+    };
 
     let dev_id = match DeviceId::decode(&id) {
         Ok(d) => d,
@@ -977,27 +1010,15 @@ pub async fn capture_photo(
 
     let native_id = dev_id.native_id.clone();
     // The whole burst runs on a single blocking task: the shots must be
-    // consecutive on the same session, and the merge is CPU-bound.
+    // consecutive on the same session, and the merge and flip are CPU-bound.
     let result = tokio::task::spawn_blocking(move || {
         let mut frames = Vec::with_capacity(frame_count as usize);
         for _ in 0..frame_count {
             frames.push(backend.capture_photo(&native_id)?);
         }
-        Ok::<Vec<Vec<u8>>, CameraError>(frames)
+        process_frames(frames, flip).map_err(CameraError::Backend)
     })
     .await;
-
-    let result = result.map(|r| {
-        r.and_then(|frames| {
-            if frame_count == 1 {
-                // Single shot: hand back the camera's own JPEG untouched (no
-                // decode/re-encode generation loss).
-                Ok(frames.into_iter().next().unwrap_or_default())
-            } else {
-                average_frames(&frames).map_err(CameraError::Backend)
-            }
-        })
-    });
 
     match result {
         Ok(Ok(bytes)) => Response::builder()
@@ -1191,12 +1212,42 @@ mod tests {
     }
 
     #[test]
+    fn flip_is_only_enabled_by_1_or_true() {
+        for on in ["1", "true", " TRUE "] {
+            assert!(parse_flag(Some(on)), "{on:?}");
+        }
+        for off in [None, Some(""), Some("0"), Some("false"), Some("yes")] {
+            assert!(!parse_flag(off), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn a_single_unflipped_shot_is_returned_untouched() {
+        let shot = b"opaque camera bytes".to_vec();
+        let out = process_frames(vec![shot.clone()], Flip::default()).expect("process");
+        assert_eq!(out, shot);
+    }
+
+    #[test]
+    fn an_averaged_burst_is_flipped() {
+        let half = image::RgbImage::from_fn(32, 16, |x, _| {
+            image::Rgb(if x < 16 { [200, 0, 0] } else { [0, 0, 200] })
+        });
+        let shot = encode_rgb_jpeg(&half).expect("encode");
+        let flip = Flip { x: true, y: false };
+        let out = process_frames(vec![shot.clone(), shot], flip).expect("process");
+        let img = image::load_from_memory(&out).expect("decode").to_rgb8();
+        assert!(img.get_pixel(4, 8).0[2] > 150, "left half must now be blue");
+        assert!(img.get_pixel(28, 8).0[0] > 150, "right half must now be red");
+    }
+
+    #[test]
     fn averaging_two_frames_returns_the_mean() {
         let frames = vec![
             solid_jpeg(16, 16, [100, 0, 50]),
             solid_jpeg(16, 16, [200, 0, 150]),
         ];
-        let merged = average_frames(&frames).expect("merge");
+        let merged = average_frames(&frames, Flip::default()).expect("merge");
         let img = image::load_from_memory_with_format(&merged, image::ImageFormat::Jpeg)
             .expect("decode")
             .to_rgb8();
@@ -1214,12 +1265,12 @@ mod tests {
             solid_jpeg(16, 16, [10, 10, 10]),
             solid_jpeg(8, 8, [10, 10, 10]),
         ];
-        let err = average_frames(&frames).expect_err("should fail");
+        let err = average_frames(&frames, Flip::default()).expect_err("should fail");
         assert!(err.contains("frame size inconsistency"), "{err}");
     }
 
     #[test]
     fn averaging_no_frame_is_an_error() {
-        assert!(average_frames(&[]).is_err());
+        assert!(average_frames(&[], Flip::default()).is_err());
     }
 }

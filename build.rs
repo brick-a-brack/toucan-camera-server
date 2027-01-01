@@ -1262,8 +1262,8 @@ fn build_jpeg_rotate() {
 
     // The SIMD kernels live in a second archive, which mozjpeg's own objects
     // call into — so it has to come after them, same reason as above. It only
-    // exists where the assembler SIMD needs was available (NEON on ARM; x86
-    // wants nasm and silently goes scalar without it), hence the lookup.
+    // exists on ARM (on x86 the nasm objects go into the main archive), hence
+    // the lookup.
     let simd = format!("mozjpegsimd{abi}");
     let exists = [format!("lib{simd}.a"), format!("{simd}.lib")]
         .iter()

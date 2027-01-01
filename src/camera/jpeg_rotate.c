@@ -1,4 +1,4 @@
-/* Lossless (DCT-domain) JPEG rotation, driven from C.
+/* Lossless (DCT-domain) JPEG rotation and mirroring, driven from C.
  *
  * Why C rather than the libjpeg FFI directly from Rust: libjpeg reports a fatal
  * error by calling `error_exit`, which must never return. The only way to leave
@@ -40,9 +40,8 @@ static void rotate_error_exit(j_common_ptr cinfo) {
  * here, and stderr goes nowhere on Android. */
 static void rotate_silence(j_common_ptr cinfo) { (void)cinfo; }
 
-int tc_rotate_jpeg(const unsigned char *in, size_t in_len, int degrees,
-                   unsigned char **out, size_t *out_len, int *error_code) {
-    JXFORM_CODE transform;
+static int transform_jpeg(const unsigned char *in, size_t in_len, JXFORM_CODE transform,
+                          unsigned char **out, size_t *out_len, int *error_code) {
     struct jpeg_decompress_struct src;
     struct jpeg_compress_struct   dst;
     struct rotate_error_mgr       err;
@@ -57,13 +56,6 @@ int tc_rotate_jpeg(const unsigned char *in, size_t in_len, int degrees,
     *out = NULL;
     *out_len = 0;
     if (error_code) *error_code = 0;
-
-    switch (degrees) {
-        case 90:  transform = JXFORM_ROT_90;  break;
-        case 180: transform = JXFORM_ROT_180; break;
-        case 270: transform = JXFORM_ROT_270; break;
-        default:  return TC_ROTATE_BAD_ARGUMENT;
-    }
 
     memset(&src,  0, sizeof(src));
     memset(&dst,  0, sizeof(dst));
@@ -88,8 +80,8 @@ int tc_rotate_jpeg(const unsigned char *in, size_t in_len, int degrees,
     jpeg_create_compress(&dst);
 
     jpeg_mem_src(&src, in, (unsigned long)in_len);
-    /* Carry EXIF, ICC and comments over; the caller resets the orientation tag,
-     * since the pixels now hold that information. */
+    /* Carry EXIF, ICC and comments over. The orientation tag is the caller's
+     * business: a rotation resets it, a flip keeps it. */
     jcopy_markers_setup(&src, JCOPYOPT_ALL);
     jpeg_read_header(&src, TRUE);
 
@@ -137,6 +129,30 @@ cleanup:
     jpeg_destroy_decompress(&src);
     if (buffer) free(buffer);
     return result;
+}
+
+int tc_rotate_jpeg(const unsigned char *in, size_t in_len, int degrees,
+                   unsigned char **out, size_t *out_len, int *error_code) {
+    JXFORM_CODE transform;
+
+    switch (degrees) {
+        case 90:  transform = JXFORM_ROT_90;  break;
+        case 180: transform = JXFORM_ROT_180; break;
+        case 270: transform = JXFORM_ROT_270; break;
+        default:  return TC_ROTATE_BAD_ARGUMENT;
+    }
+    return transform_jpeg(in, in_len, transform, out, out_len, error_code);
+}
+
+int tc_flip_jpeg(const unsigned char *in, size_t in_len, int flip_x, int flip_y,
+                 unsigned char **out, size_t *out_len, int *error_code) {
+    JXFORM_CODE transform;
+
+    if (flip_x && flip_y) transform = JXFORM_ROT_180;
+    else if (flip_x)      transform = JXFORM_FLIP_H;
+    else if (flip_y)      transform = JXFORM_FLIP_V;
+    else                  return TC_ROTATE_BAD_ARGUMENT;
+    return transform_jpeg(in, in_len, transform, out, out_len, error_code);
 }
 
 int tc_encode_rotated_rgb(const unsigned char *rgb, int width, int height,
