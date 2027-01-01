@@ -1884,6 +1884,7 @@ fn decode_image_quality(code: i32) -> String {
         0x0e12ff0f => "S1 JPEG Normal",
         0x0f10ff0f => "S2 JPEG",
         0x0f13ff0f => "S2 JPEG Fine",
+        0x0f12ff0f => "S2 JPEG Normal",
         0x1013ff0f => "S3 JPEG Fine",
         0x0064ff0f => "RAW",
         0x0164ff0f => "MRAW",
@@ -1941,7 +1942,7 @@ mod tests {
     fn jpeg_qualities_are_kept_and_labelled() {
         for code in [
             0x0010ff0f, 0x0013ff0f, 0x0012ff0f, 0x0113ff0f, 0x0112ff0f, 0x0513ff0f,
-            0x0612ff0f, 0x0213ff0f, 0x0e13ff0f, 0x0e12ff0f, 0x0f13ff0f, 0x1013ff0f,
+            0x0612ff0f, 0x0213ff0f, 0x0e13ff0f, 0x0e12ff0f, 0x0f13ff0f, 0x0f12ff0f, 0x1013ff0f,
         ] {
             assert!(is_jpeg_only_quality(code), "{code:#010x}");
             assert!(!decode_image_quality(code).starts_with("0x"), "{code:#010x}");
