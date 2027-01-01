@@ -1,10 +1,10 @@
 //! Device-orientation handling: the angle arithmetic shared by every path, JPEG
-//! header inspection, and lossless (DCT-domain) JPEG rotation.
+//! header inspection, and lossless (DCT-domain) JPEG rotation and mirroring.
 //!
-//! Only the Android backend uses this today — it is the one platform whose camera
+//! Only the Android backend rotates today — it is the one platform whose camera
 //! is bolted to a device the user turns around — but nothing here is
 //! Android-specific, so it lives next to the `CameraBackend` trait rather than
-//! inside the backend.
+//! inside the backend. [`flip_jpeg`] serves the capture route on every platform.
 //!
 //! Three consumers, one angle:
 //!
@@ -467,6 +467,133 @@ fn encode_rotated_rgb(rgb: &[u8], width: u32, height: u32, degrees: i32) -> Resu
     Ok(out)
 }
 
+/// Mirroring requested on a capture, along the axes of the image as displayed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Flip {
+    /// Left-right mirror.
+    pub x: bool,
+    /// Top-bottom mirror.
+    pub y: bool,
+}
+
+impl Flip {
+    pub fn is_none(self) -> bool {
+        !self.x && !self.y
+    }
+
+    /// Mirrors decoded pixels in place.
+    pub fn apply(self, img: &mut image::RgbImage) {
+        if self.x {
+            image::imageops::flip_horizontal_in_place(img);
+        }
+        if self.y {
+            image::imageops::flip_vertical_in_place(img);
+        }
+    }
+}
+
+/// Mirrors a JPEG, **whole image, never cropped**.
+///
+/// Same strategy as [`rotate_jpeg`]: lossless when the flipped axes are a whole
+/// number of MCUs, a re-encode of the full image otherwise.
+pub fn flip_jpeg(jpeg: &[u8], flip: Flip) -> Result<(Vec<u8>, RotationPath), String> {
+    if flip.is_none() {
+        return Ok((jpeg.to_vec(), RotationPath::Unchanged));
+    }
+    match flip_jpeg_lossless(jpeg, flip) {
+        Ok(out) => Ok((out, RotationPath::Lossless)),
+        Err(lossless_error) => match flip_jpeg_reencoded(jpeg, flip) {
+            Ok(out) => Ok((out, RotationPath::Reencoded)),
+            Err(reencode_error) => Err(format!(
+                "{reencode_error} (lossless route: {lossless_error})"
+            )),
+        },
+    }
+}
+
+/// Mirrors a JPEG by decoding and re-encoding it. EXIF does not survive, so the
+/// orientation it described is baked into the pixels first.
+fn flip_jpeg_reencoded(jpeg: &[u8], flip: Flip) -> Result<Vec<u8>, String> {
+    let mut decoded = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .map_err(|e| format!("could not decode the JPEG: {e}"))?;
+    let orientation = exif_orientation(jpeg)
+        .and_then(|found| u8::try_from(found.value).ok())
+        .and_then(image::metadata::Orientation::from_exif);
+    if let Some(orientation) = orientation {
+        decoded.apply_orientation(orientation);
+    }
+
+    let mut rgb = decoded.into_rgb8();
+    flip.apply(&mut rgb);
+    encode_rotated_rgb(&rgb, rgb.width(), rgb.height(), 0)
+}
+
+/// Mirrors a JPEG **without decoding it** (see [`rotate_jpeg_lossless`]).
+///
+/// The EXIF orientation is kept: it still describes how to display the pixels.
+/// But the tags 5 to 8 swap the axes on display, so there a left-right mirror on
+/// screen is a top-bottom one in the stored pixels, and vice versa.
+#[cfg(feature = "jpeg-rotate")]
+fn flip_jpeg_lossless(jpeg: &[u8], flip: Flip) -> Result<Vec<u8>, String> {
+    use std::os::raw::{c_int, c_uchar};
+
+    const TC_ROTATE_OK: c_int = 0;
+    const TC_ROTATE_NOT_EXACT: c_int = 1;
+
+    extern "C" {
+        fn tc_flip_jpeg(
+            input: *const c_uchar,
+            input_len: usize,
+            flip_x: c_int,
+            flip_y: c_int,
+            out: *mut *mut c_uchar,
+            out_len: *mut usize,
+            error_code: *mut c_int,
+        ) -> c_int;
+        fn tc_free_jpeg(data: *mut c_uchar);
+    }
+
+    let swaps_axes = exif_orientation(jpeg).is_some_and(|found| (5..=8).contains(&found.value));
+    let (flip_x, flip_y) = if swaps_axes {
+        (flip.y, flip.x)
+    } else {
+        (flip.x, flip.y)
+    };
+
+    let mut out: *mut c_uchar = std::ptr::null_mut();
+    let mut out_len: usize = 0;
+    let mut error_code: c_int = 0;
+
+    let status = unsafe {
+        tc_flip_jpeg(
+            jpeg.as_ptr(),
+            jpeg.len(),
+            c_int::from(flip_x),
+            c_int::from(flip_y),
+            &mut out,
+            &mut out_len,
+            &mut error_code,
+        )
+    };
+
+    match status {
+        TC_ROTATE_OK if !out.is_null() && out_len > 0 => {
+            let flipped = unsafe { std::slice::from_raw_parts(out, out_len).to_vec() };
+            unsafe { tc_free_jpeg(out) };
+            Ok(flipped)
+        }
+        TC_ROTATE_NOT_EXACT => Err(NOT_MCU_ALIGNED.to_string()),
+        other => Err(format!(
+            "lossless flip failed (status {other}, libjpeg error {error_code})"
+        )),
+    }
+}
+
+#[cfg(not(feature = "jpeg-rotate"))]
+fn flip_jpeg_lossless(_jpeg: &[u8], _flip: Flip) -> Result<Vec<u8>, String> {
+    Err("built without the jpeg-rotate feature".to_string())
+}
+
 /// Rotates a JPEG clockwise by 90, 180 or 270 degrees **without decoding it**.
 ///
 /// Works in the DCT domain, like `jpegtran`: the entropy-coded coefficients are
@@ -830,9 +957,121 @@ mod tests {
         assert_eq!(out, jpeg);
     }
 
+    const FLIPS: [Flip; 3] = [
+        Flip { x: true, y: false },
+        Flip { x: false, y: true },
+        Flip { x: true, y: true },
+    ];
+
+    /// Four flat quadrants, so any wrong axis shows up as a wrong colour.
+    fn quadrants(width: u32, height: u32) -> image::RgbImage {
+        image::RgbImage::from_fn(width, height, |x, y| {
+            match (x < width / 2, y < height / 2) {
+                (true, true) => image::Rgb([220, 30, 30]),
+                (false, true) => image::Rgb([30, 220, 30]),
+                (true, false) => image::Rgb([30, 30, 220]),
+                (false, false) => image::Rgb([230, 230, 40]),
+            }
+        })
+    }
+
+    /// Encodes an image, with an EXIF orientation tag when one is given.
+    fn jpeg_with_orientation(img: &image::RgbImage, orientation: Option<u16>) -> Vec<u8> {
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgb8(img.clone())
+            .write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .expect("encode");
+        if let Some(orientation) = orientation {
+            // Graft the SOI + APP1 of a fake JPEG in place of the real SOI.
+            let fake = fake_jpeg(1, 1, orientation);
+            let app1_len = u16::from_be_bytes([fake[4], fake[5]]) as usize;
+            jpeg.splice(0..2, fake[..4 + app1_len].iter().copied());
+        }
+        jpeg
+    }
+
+    /// The image as an EXIF-aware viewer shows it.
+    fn displayed(jpeg: &[u8]) -> image::RgbImage {
+        let mut img = image::load_from_memory(jpeg).expect("decode");
+        if let Some(found) = exif_orientation(jpeg) {
+            let orientation = image::metadata::Orientation::from_exif(found.value as u8);
+            img.apply_orientation(orientation.expect("valid orientation"));
+        }
+        img.into_rgb8()
+    }
+
+    /// Whatever the route and the EXIF tag, what ends up on screen must be the
+    /// mirror of what was on screen before.
+    #[test]
+    fn flip_mirrors_the_displayed_image() {
+        // Exact in MCUs, then not: the second size forces the re-encode.
+        for (width, height) in [(64, 32), (70, 38)] {
+            for orientation in std::iter::once(None).chain((1..=8).map(Some)) {
+                let jpeg = jpeg_with_orientation(&quadrants(width, height), orientation);
+                for flip in FLIPS {
+                    let (out, _) = flip_jpeg(&jpeg, flip).expect("flip");
+                    let ours = displayed(&out);
+                    let mut reference = displayed(&jpeg);
+                    flip.apply(&mut reference);
+                    assert_eq!(ours.dimensions(), reference.dimensions());
+
+                    let (w, h) = ours.dimensions();
+                    for (x, y) in [
+                        (w / 4, h / 4),
+                        (w * 3 / 4, h / 4),
+                        (w / 4, h * 3 / 4),
+                        (w * 3 / 4, h * 3 / 4),
+                    ] {
+                        let (got, want) = (ours.get_pixel(x, y).0, reference.get_pixel(x, y).0);
+                        assert!(
+                            (0..3).all(|c| got[c].abs_diff(want[c]) <= 24),
+                            "{width}x{height} {flip:?} tag {orientation:?} at ({x},{y}): \
+                             got {got:?}, expected {want:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_flip_is_a_no_op() {
+        let jpeg = jpeg_of(64, 32);
+        let (out, path) = flip_jpeg(&jpeg, Flip::default()).expect("flip");
+        assert_eq!(path, RotationPath::Unchanged);
+        assert_eq!(out, jpeg);
+    }
+
+    #[test]
+    fn flipping_garbage_is_an_error_not_a_crash() {
+        assert!(flip_jpeg(b"not a jpeg at all", Flip { x: true, y: false }).is_err());
+    }
+
     #[cfg(feature = "jpeg-rotate")]
     mod lossless {
         use super::*;
+
+        #[test]
+        fn flipping_twice_restores_the_original_pixels() {
+            let jpeg = sample_jpeg();
+            let before = image::load_from_memory(&jpeg).expect("decode").to_rgb8();
+            for flip in FLIPS {
+                let (once, path) = flip_jpeg(&jpeg, flip).expect("flip");
+                assert_eq!(path, RotationPath::Lossless);
+                let (twice, _) = flip_jpeg(&once, flip).expect("flip back");
+                let after = image::load_from_memory(&twice).expect("decode").to_rgb8();
+                assert_eq!(before.as_raw(), after.as_raw());
+            }
+        }
+
+        #[test]
+        fn only_the_flipped_axis_has_to_be_mcu_exact() {
+            // 64 is a whole number of 16-pixel MCUs, 38 is not.
+            let jpeg = jpeg_of(64, 38);
+            let path = |flip| flip_jpeg(&jpeg, flip).expect("flip").1;
+            assert_eq!(path(Flip { x: true, y: false }), RotationPath::Lossless);
+            assert_eq!(path(Flip { x: false, y: true }), RotationPath::Reencoded);
+        }
 
         /// A real, encodable image: 64×32 so every rotation is MCU-exact.
         fn sample_jpeg() -> Vec<u8> {

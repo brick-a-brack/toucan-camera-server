@@ -106,6 +106,7 @@ The API is protected by a bearer token (`auth.rs`: `Authorization: Bearer <token
 - No base64, no JSON wrapper — raw binary only.
 - Only JPEG output is supported for now (no RAW/CR3).
 - **Frame averaging**: the optional `?frames=N` query parameter captures N consecutive shots and averages them pixel by pixel (random sensor noise cancels out; noise sigma drops by sqrt(N)). Default / absent / malformed / `0` → `1` (averaging disabled, the camera's JPEG is returned untouched — no re-encode), capped at `MAX_AVERAGING_FRAMES` = 20. The burst and the merge run in a single `spawn_blocking` (shots must be consecutive on the same session). Frames of differing sizes abort with 500 (`frame size inconsistency`); the merged image is re-encoded at JPEG quality 95. Logic + unit tests in `src/routes/cameras.rs` (`parse_frame_count`, `average_frames`).
+- **Flip**: `?flip_x=1` (left-right) and `?flip_y=1` (top-bottom) mirror the image **as displayed**; only `1` / `true` enable them, anything else is ignored. On a single shot `flip_jpeg` (`src/camera/rotation.rs`) goes through jpegtran when the flipped axis is a whole number of MCUs (no quality loss, EXIF kept), and otherwise re-encodes the full image at quality 95 rather than cropping. On an averaged burst the pixels are mirrored before the merge is encoded, so there is no extra generation loss. The lossless route needs the `jpeg-rotate` feature, which every release build enables. The flip runs here and is not forwarded to peers, so it also works with an older peer.
 
 ### HTTP layer
 - Framework: `axum` (not actix-web).
@@ -131,6 +132,7 @@ PUT  /cameras/{id}/parameters        — set a parameter value (requires connect
 GET  /cameras/{id}/liveview          — MJPEG stream (requires connected, returns 409 if not)
 POST /cameras/{id}/capture           — capture a JPEG photo, returns raw bytes (requires connected)
                                        ?frames=N averages N consecutive shots to cut noise (default 1, invalid 1, max 20)
+                                       ?flip_x=1 / ?flip_y=1 mirror the image left-right / top-bottom
 
 # Remote backend only (feature `backend-remote`)
 GET    /peers                        — list registered peers (returns id, url, token — token surfaced for the local UI)

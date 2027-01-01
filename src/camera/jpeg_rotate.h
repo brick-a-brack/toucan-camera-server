@@ -1,7 +1,7 @@
 #pragma once
 #include <stddef.h>
 
-/* Return codes of tc_rotate_jpeg. */
+/* Return codes of tc_rotate_jpeg and tc_flip_jpeg. */
 #define TC_ROTATE_OK            0
 /* The dimensions are not a whole number of MCUs, so no exact coefficient
  * permutation exists. The caller re-encodes instead; nothing is ever cropped. */
@@ -20,6 +20,14 @@
 int tc_rotate_jpeg(const unsigned char *in, size_t in_len, int degrees,
                    unsigned char **out, size_t *out_len, int *error_code);
 
+/* Mirrors a JPEG left-right (flip_x) and/or top-bottom (flip_y) in the DCT
+ * domain, with the same guarantees and ownership rules as tc_rotate_jpeg. Only
+ * the flipped axis has to be a whole number of MCUs. Metadata, EXIF orientation
+ * included, is carried over as is.
+ */
+int tc_flip_jpeg(const unsigned char *in, size_t in_len, int flip_x, int flip_y,
+                 unsigned char **out, size_t *out_len, int *error_code);
+
 /* Encodes a packed RGB24 buffer as a baseline JPEG, rotating it clockwise by 0,
  * 90, 180 or 270 degrees on the way.
  *
@@ -37,5 +45,5 @@ int tc_encode_rotated_rgb(const unsigned char *rgb, int width, int height,
                           unsigned char **out, size_t *out_len,
                           int *error_code);
 
-/* Releases a buffer returned by tc_rotate_jpeg or tc_encode_rotated_rgb. */
+/* Releases a buffer returned by any of the functions above. */
 void tc_free_jpeg(unsigned char *data);

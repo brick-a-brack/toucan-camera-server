@@ -39,8 +39,9 @@ backend-webcam-windows = ["dep:windows", "dep:windows-core"]
 # Android cameras move with the device, so this backend corrects the orientation
 # of every frame it hands out — hence jpeg-rotate.
 backend-camera2-android = ["jpeg-rotate"]
-# Lossless (DCT-domain) JPEG rotation, used to straighten a still when the camera
-# HAL only wrote an EXIF orientation tag instead of turning the pixels.
+# Lossless (DCT-domain) JPEG rotation and mirroring: straightens a still when the
+# camera HAL only wrote an EXIF orientation tag instead of turning the pixels, and
+# serves `flip_x` / `flip_y` on captures (which re-encode without this feature).
 # libjpeg-turbo/mozjpeg is compiled from source by `cc` — no cmake, and no nasm
 # outside x86 SIMD, which this does not need (a DCT transform is entropy coding
 # only, where SIMD does not apply).

@@ -103,13 +103,13 @@ jobs:
       # in this repo — scripts/macos-check-min-version.sh prints each vendor
       # runtime's own, which is how this value is known.
       MACOS_MIN: "12.1"
-      MACOS_FEATURES: "backend-webcam-macos,backend-canon,backend-gphoto2,backend-nikon-zs2,backend-sony,backend-remote"
+      MACOS_FEATURES: "backend-webcam-macos,backend-canon,backend-gphoto2,backend-nikon-zs2,backend-sony,backend-remote,jpeg-rotate"
       # Legacy artifact: the same build without the Sony backend, so it runs on
       # macOS 11.x. 11.0 is the real floor — arm64 macOS does not exist before Big
       # Sur. The Nikon runtime (12.0) is dlopen'd, so it is simply skipped there and
       # ships in both artifacts; Canon, gphoto2 and the webcam backend all work.
       MACOS_MIN_LEGACY: "11.0"
-      MACOS_FEATURES_LEGACY: "backend-webcam-macos,backend-canon,backend-gphoto2,backend-nikon-zs2,backend-remote"
+      MACOS_FEATURES_LEGACY: "backend-webcam-macos,backend-canon,backend-gphoto2,backend-nikon-zs2,backend-remote,jpeg-rotate"
       # Default for every step, and the floor the shared C libraries (libgphoto2 and
       # its deps, built once and bundled in both artifacts) must satisfy. The
       # standard build raises it to MACOS_MIN per step.
@@ -368,7 +368,7 @@ jobs:
         run: |
           cargo build --release `
             --target x86_64-pc-windows-msvc `
-            --features backend-webcam-windows,backend-canon,backend-nikon-zs2,backend-sony,backend-remote
+            --features backend-webcam-windows,backend-canon,backend-nikon-zs2,backend-sony,backend-remote,jpeg-rotate
 
       - name: Package into zip
         shell: pwsh
@@ -530,7 +530,7 @@ jobs:
           export LD_LIBRARY_PATH="$HOME/gphoto2/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           cargo build --release \
             --target x86_64-unknown-linux-gnu \
-            --features backend-canon,backend-gphoto2,backend-webcam-linux,backend-sony,backend-remote
+            --features backend-canon,backend-gphoto2,backend-webcam-linux,backend-sony,backend-remote,jpeg-rotate
 
       - name: Package
         run: |
