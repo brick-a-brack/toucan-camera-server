@@ -82,7 +82,8 @@ jobs:
         if: matrix.features != ''
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libgphoto2-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libgphoto2-dev nasm
+          nasm -v
 
       - name: Run tests
         run: cargo test --locked --features "${{ matrix.features }}"
@@ -172,6 +173,13 @@ jobs:
           # supported on Apple Silicon processors!"). They are built from pinned
           # sources per arch below instead.
           brew install autoconf automake libtool pkg-config gettext
+
+      - name: Install nasm
+        # SIMD JPEG code of the x86_64 slice. Without it the build silently falls
+        # back to scalar code, hence the explicit check.
+        run: |
+          brew install nasm
+          nasm -v
 
       - name: Install Rosetta (for the x86_64 slice)
         run: |
@@ -327,6 +335,17 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install nasm
+        # SIMD JPEG code. Without it the build silently falls back to scalar code,
+        # hence the explicit check. The installer does not update PATH.
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          $nasm = "$env:ProgramFiles\NASM"
+          & "$nasm\nasm.exe" -v
+          if (-not $?) { exit 1 }
+          Add-Content -Path $env:GITHUB_PATH -Value $nasm
 
       - name: Download Canon EDSDK
         run: |
@@ -502,7 +521,9 @@ jobs:
             build-essential pkg-config unzip libusb-1.0-0 patchelf \
             git autoconf automake libtool libtool-bin gettext autopoint \
             libusb-1.0-0-dev libexif-dev libltdl-dev \
-            libxml2
+            libxml2 nasm
+          # Without nasm the JPEG code silently builds without SIMD.
+          nasm -v
 
       - name: Install Canon EDSDK
         run: |

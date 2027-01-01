@@ -42,9 +42,8 @@ backend-camera2-android = ["jpeg-rotate"]
 # Lossless (DCT-domain) JPEG rotation and mirroring: straightens a still when the
 # camera HAL only wrote an EXIF orientation tag instead of turning the pixels, and
 # serves `flip_x` / `flip_y` on captures (which re-encode without this feature).
-# libjpeg-turbo/mozjpeg is compiled from source by `cc` — no cmake, and no nasm
-# outside x86 SIMD, which this does not need (a DCT transform is entropy coding
-# only, where SIMD does not apply).
+# libjpeg-turbo/mozjpeg is compiled from source by `cc` — no cmake. On x86, have
+# nasm in PATH to get its SIMD kernels; without it the build is just slower.
 jpeg-rotate = ["dep:mozjpeg-sys"]
 # Relays cameras exposed by other toucan-camera-server instances over HTTP.
 backend-remote = ["dep:reqwest"]
@@ -71,11 +70,10 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # the lossless rotation, and the encoder for the re-encoding fallback. Only the C
 # library is used — the pipeline is driven from src/camera/jpeg_rotate.c, never
 # through this crate's FFI, because libjpeg's fatal-error path has to be left with
-# longjmp. `with_simd` gets NEON on ARM, which is what makes the fallback's encode
-# affordable; it degrades on its own to no SIMD where the assembler it needs is
-# missing (x86 wants nasm), so it never breaks a build. `nasm_simd` is left off
-# for exactly that reason, and `unwinding` only matters for the FFI we do not use.
-mozjpeg-sys = { version = "2.2", optional = true, default-features = false, features = ["jpegtran", "with_simd"] }
+# longjmp. `nasm_simd` (which implies `with_simd`) gets NEON on ARM and SSE2/AVX2 on
+# x86. It falls back to scalar code when nasm is missing, so it never breaks a
+# build. `unwinding` is left off: it only matters for the FFI we do not use.
+mozjpeg-sys = { version = "2.2", optional = true, default-features = false, features = ["jpegtran", "nasm_simd"] }
 gphoto2 = { version = "3.4", optional = true }
 windows-core = { version = "0.58", optional = true }
 windows = { version = "0.58", optional = true, features = [
