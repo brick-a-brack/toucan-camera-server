@@ -194,7 +194,7 @@ pub fn dedup_debug_enabled() -> bool {
 
 /// Normalises a camera model for cross-backend matching: lowercase, map Nikon's
 /// `_2`/`_3` mark suffixes to `ii`/`iii`, drop vendor/category noise words that
-/// appear in some names but not others (`nikon`, and the `dsc` = "Digital Still
+/// appear in some names but not others (`nikon`, `sony`, and the `dsc` = "Digital Still
 /// Camera" prefix USB product strings carry), and strip everything but
 /// alphanumerics. So the dedicated SDK's name ("Z5_2"), libgphoto2's name and the
 /// USB product string ("DSC Z5_2") all reduce to the same token.
@@ -206,6 +206,7 @@ pub fn normalize_model(model: &str) -> String {
         .replace("_3", "iii")
         .replace("_2", "ii")
         .replace("nikon", "")
+        .replace("sony", "")
         .replace("dsc", "");
     s.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
 }
@@ -397,6 +398,8 @@ mod tests {
         assert_eq!(from_sdk, from_gphoto);
         assert_eq!(from_sdk, from_usb_product);
         assert_eq!(from_sdk, "04b0:z5ii");
+        // The Sony SDK and the USB product string leave the brand out.
+        assert_eq!(dedup_key(0x054c, "Sony ILCE-7M4"), dedup_key(0x054c, "ILCE-7M4"));
         // Distinct bodies → distinct keys (z5 vs z5ii vs z50).
         assert_ne!(dedup_key(0x04b0, "Z 5"), dedup_key(0x04b0, "Z 5_2"));
         assert_ne!(dedup_key(0x04b0, "Z 5"), dedup_key(0x04b0, "Z 50"));

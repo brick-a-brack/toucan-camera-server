@@ -74,7 +74,7 @@ jobs:
             features: ""
           # Every SDK-free backend, plus the libjpeg (mozjpeg-sys) rotation path.
           - name: all SDK-free features
-            features: "backend-remote,backend-gphoto2,backend-webcam-linux,jpeg-rotate"
+            features: "backend-remote,backend-gphoto2,backend-ptp,backend-webcam-linux,jpeg-rotate"
     steps:
       - uses: actions/checkout@v4
 

@@ -30,6 +30,11 @@ backend-nikon-zs2 = ["dep:nusb"]
 # src/backends/sony/README.md). nusb gates SDK init on USB-vendor presence (see
 # src/backends/lazy.rs), so the CrSDK is only loaded when a Sony body is plugged in.
 backend-sony = ["dep:nusb"]
+# Cameras driven over PTP, without any vendor SDK: Canon EOS, Nikon and Sony, other
+# brands plug in as drivers (see src/backends/ptp/README.md). Windows goes through
+# the stock MTP driver (WPD), Linux and macOS through USB (nusb). Brands that an
+# SDK backend of the same build already serves are left to it.
+backend-ptp = ["dep:nusb", "dep:windows", "dep:windows-core"]
 backend-webcam-linux = ["dep:v4l"]
 # nusb resolves the real USB vendor of a libgphoto2 device, so gphoto2 can dedup
 # cameras owned by a dedicated SDK backend (Canon/Nikon) by USB vendor, not name.
@@ -75,20 +80,24 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # build. `unwinding` is left off: it only matters for the FFI we do not use.
 mozjpeg-sys = { version = "2.2", optional = true, default-features = false, features = ["jpegtran", "nasm_simd"] }
 gphoto2 = { version = "3.4", optional = true }
+nusb = { version = "0.2.4", optional = true }
+
+[target.'cfg(windows)'.dependencies]
 windows-core = { version = "0.58", optional = true }
 windows = { version = "0.58", optional = true, features = [
     "implement",
     "Win32_Foundation",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_Devices_PortableDevices",
     "Win32_Media",
     "Win32_Media_MediaFoundation",
     "Win32_Media_DirectShow",
     "Win32_Media_KernelStreaming",
     "Win32_Graphics_Gdi",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
-nusb = { version = "0.2.4", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 v4l = { version = "0.14", optional = true }
