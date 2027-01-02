@@ -11,6 +11,14 @@ pub mod lazy;
 #[cfg(all(feature = "backend-canon", any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub mod canon;
 
+/// Meaning of Canon property codes, identical in the EDSDK and over raw PTP.
+#[cfg(any(feature = "backend-canon", feature = "backend-ptp"))]
+mod canon_codes;
+
+/// Cameras driven over PTP without a vendor SDK (Canon EOS, Nikon).
+#[cfg(all(feature = "backend-ptp", any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+pub mod ptp;
+
 #[cfg(all(feature = "backend-nikon-zs2", any(target_os = "macos", target_os = "windows")))]
 pub mod nikon_zs2;
 

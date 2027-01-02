@@ -34,9 +34,9 @@ The API is protected by a bearer token (`auth.rs`: `Authorization: Bearer <token
 - `FromRef<AppState> for BackendState` is implemented so handlers that only need backends can extract `State<BackendState>` directly.
 - Backends are registered at startup in `build_backends()` in `lib.rs` (returns `BuiltBackends`, which also carries the peer registry when `backend-remote` is on).
 - If a backend fails to initialize (e.g. SDK DLL not found), it is skipped with an error log — the server starts anyway.
-- Each backend is gated behind a Cargo feature flag: `backend-canon`, `backend-sony`, `backend-gphoto2`, `backend-webcam-macos`, `backend-webcam-windows`, `backend-camera2-android`, `backend-remote`.
+- Each backend is gated behind a Cargo feature flag: `backend-canon`, `backend-sony`, `backend-gphoto2`, `backend-ptp`, `backend-webcam-macos`, `backend-webcam-windows`, `backend-camera2-android`, `backend-remote`.
 - Backend code lives in `src/backends/<name>/mod.rs` (`#[cfg(feature = "backend-<name>")]`).
-- Active backends: `backend-canon` (Windows / macOS / Linux), `backend-sony` (Windows / macOS / Linux), `backend-gphoto2` (macOS / Linux), `backend-webcam-windows` (Windows), `backend-webcam-macos` (macOS), `backend-camera2-android` (Android), `backend-remote` (all platforms).
+- Active backends: `backend-canon` (Windows / macOS / Linux), `backend-sony` (Windows / macOS / Linux), `backend-gphoto2` (macOS / Linux), `backend-ptp` (Windows / macOS / Linux, not in release builds), `backend-webcam-windows` (Windows), `backend-webcam-macos` (macOS), `backend-camera2-android` (Android), `backend-remote` (all platforms).
 - `backend-canon` and `backend-gphoto2` can be built together (release builds do, on macOS/Linux): EDSDK owns Canon bodies, gphoto2 hides them and covers other vendors — see the gphoto2 backend section.
 
 ### Remote backend
@@ -262,6 +262,22 @@ DELETE /peers/{id}                   — remove a peer (204, or 404 if unknown)
 - **Live view / capture**: `get_live_view_frame` uses `capture_preview()` (no shutter actuation); `capture_photo` uses `capture_image()` + in-memory download (JPEG only — make sure the body is in a JPEG image-quality mode).
 - Unit tests for the pure logic (key mapping, the auto/bulb/RAW heuristics incl. localized labels, Canon deferral) live in the file's `#[cfg(test)]` module; run with `cargo test --features backend-gphoto2`.
 
+### PTP backend (SDK-free, Canon EOS and Nikon)
+- Source: `src/backends/ptp/` (layers and how to add a vendor: its `README.md`). `backend_id()` is `"ptp"`, gated behind `backend-ptp`.
+- **Extending it**: a brand is an implementation of the `Driver` trait (default methods = "not supported", overridden as needed) plus an entry in `VENDORS`. Differences between bodies of a brand are data in its `Quirks`, never model-name tests scattered in the code. Nothing vendor-specific belongs outside the vendor's module.
+- **Coexistence**: brands served by an SDK backend of the same build are skipped (`served_by_sdk`), so with `backend-canon` this backend lists no Canon body, and with `backend-nikon-zs2` (Windows / macOS) no Nikon one. Against gphoto2, `dedup_priority()` = 5 wins.
+- **One thread per camera** (`connection.rs`), owning the session and the driver; it polls events every 250 ms, even under live view, and sends a keep-alive every 30 s. After a transport error the camera is probed once: silent means disconnected.
+- **Windows goes through WPD** (`transport/wpd.rs`): the stock MTP driver owns the device *and the PTP session*, which outlives our process. Linux and macOS claim the USB interface.
+- **A killed server leaves a Canon body in remote mode**, where it reports only changes and never its full state. `open` detects that (no exposure mode received), leaves remote mode and enters it again.
+- **Canon values are EDSDK codes** (`canon_codes.rs`), so clients see the same ones from both Canon backends. The image format travels as a dataset, condensed in `records.rs`.
+- **Classic Canon bodies answer "device busy" to an invalid value**, hence the check against the accepted list before any write.
+- **Canon capture** goes to the computer (`CAPTURE_DESTINATION` = 4), works without a card, and every file announced must get a `TransferComplete`, or the body stays busy.
+- **Nikon settings are standard PTP properties**, re-read (`Session::property`) at each request instead of mirrored: the descriptor gives the value, the accepted ones and whether it is settable now. The driver relies on the operations and properties a body has, never on its model; only the Z series has been tested (simulated bodies), DSLRs are accepted on that basis alone.
+- **Nikon image formats have two numberings** (`values::jpeg_qualities`), told apart by the presence of a value above 7. Do not read a code without the list.
+- **Nikon capture**: `RECORDING_MEDIA` = 1 (camera memory) for the session, back to the card on `close`. Bodies refuse a capture with autofocus during live view, so `AF_DRIVE` runs first and the capture goes without AF. Every picture in memory is deleted, including those from the body's own button: leftovers block shooting and live view.
+- **The header of `GetLiveViewImageEx` is big-endian**, unlike the rest of PTP. Pan and tilt move the focus point, which the magnified area follows.
+- Tests: `canon/tests.rs` and `nikon/tests.rs` (scripted bodies) and `tests/ptp_simulator.rs` (ignored; fake-camera simulator, real USB stack).
+
 ## Canon SDK
 - SDK files live in `external/EDSDK/` (git-ignored).
 - Windows 64-bit library: `external/EDSDK/EDSDKv132110W/Windows/EDSDK_64/Library/EDSDK.lib`
@@ -295,6 +311,13 @@ src/
                         property code↔ParameterType mapping, label decode tables
       bridge.cpp      — flat C shim over the async C++ CrSDK (IDeviceCallback,
                         blocking connect/capture), bridge.h + README.md
+    canon_codes.rs    — Canon property code tables, shared by canon/ and ptp/canon/
+    ptp/
+      mod.rs          — SDK-free PTP backend; connection.rs (thread per camera),
+                        driver.rs (Driver trait + VENDORS), session.rs, protocol.rs
+      transport/      — wpd.rs (Windows, stock MTP driver), usb.rs (Linux / macOS)
+      canon/          — Canon EOS driver, its datasets (records.rs) and tests
+      nikon/          — Nikon driver, its datasets (records.rs), codes (values.rs) and tests
     gphoto2/
       mod.rs          — libgphoto2 backend (PTP/USB cameras): param curation,
                         LC_ALL=C labels, keep-alive thread, Canon deferral to EDSDK
@@ -332,7 +355,7 @@ build.rs              — SDK linking + DLL copy based on active features and ta
 - Integration tests live under `tests/`.
 - Every new route must have at least one integration test covering the happy path.
 - Backend-specific tests must be gated behind the same feature flag as the backend.
-- CI: the `test` job in `.github/workflows/build.yml` runs `cargo test --locked` on Linux twice — with no features, and with every SDK-free feature (`backend-remote,backend-gphoto2,backend-webcam-linux,jpeg-rotate`, libgphoto2 from apt). The vendor-SDK backends (Canon, Sony, Nikon) are only compiled by the build jobs. Every build job `needs: test`, so the builds only start once the tests pass.
+- CI: the `test` job in `.github/workflows/build.yml` runs `cargo test --locked` on Linux twice — with no features, and with every SDK-free feature (`backend-remote,backend-gphoto2,backend-ptp,backend-webcam-linux,jpeg-rotate`, libgphoto2 from apt). The vendor-SDK backends (Canon, Sony, Nikon) are only compiled by the build jobs. Every build job `needs: test`, so the builds only start once the tests pass.
 
 ## Git
 - Commit messages use the imperative mood: "Add Canon live view route", not "Added" or "Adding".

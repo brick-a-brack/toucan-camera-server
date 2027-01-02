@@ -84,6 +84,8 @@ Feel free to make pull-requests or report issues 😉
 | ---------------------------- | ------- | ----- | ----- | ------- |
 | Webcams / Cameras            | 🟢¹     | 🟢²   | 🟢³   | 🟢⁴     |
 | Canon EOS (EDSDK)            | 🟢      | 🟢    | 🟢    | 🔴      |
+| Canon EOS without SDK (PTP)⁹ | 🟢      | 🟠    | 🟢    | 🔴      |
+| Nikon Z without SDK (PTP)⁹   | 🟢      | 🟠    | 🟢    | 🔴      |
 | Nikon Z series 2⁷            | 🟢      | 🟢    | 🔴    | 🔴      |
 | Sony (Camera Remote SDK)⁸    | 🟢      | 🟢    | 🟢    | 🔴      |
 | Various cameras (libgphoto2) | 🔴      | 🟢⁶   | 🟢⁶   | 🔴      |
@@ -101,6 +103,7 @@ Feel free to make pull-requests or report issues 😉
 6. Using libgphoto2 — Fuji and many other PTP/USB cameras (older Nikon bodies too). Bodies covered by a vendor SDK (Canon, Nikon Z series 2, Sony) are handled by that SDK instead, so they never appear twice.
 7. Using the Nikon Remote SDK — **Z series 2 bodies only** (Z9, Z8, Z6III, Z7II, Z6II, Z7, Z6, Z5II, Z5, Zf, Z50II, Z50, Z30, Zfc, ZR). Older Nikon cameras fall back to libgphoto2 on macOS / Linux.
 8. Using the Sony Camera Remote SDK (α / ILCE / ILME / ZV / DSC bodies). **The camera must be in PC Remote mode** (`MENU → Network → Transfer/Remote → PC Remote: On`, `PC Remote Cnct Method: USB`) — a body in any other USB mode is not detected at all. Disable its power-save while tethered: a body that sleeps leaves the USB bus and stops being visible. On Windows the camera also needs the libusbK driver shipped with the SDK — see [the backend README](src/backends/sony/README.md).
+9. Not in the release archives, which use the vendor SDKs: build with `--features backend-ptp`, without `backend-canon` for Canon and without `backend-nikon-zs2` for Nikon. Only tested against simulated cameras so far; the macOS version compiles from the same code as Linux but is untested. See [the backend README](src/backends/ptp/README.md).
 
 > All native dependencies (Canon EDSDK, Nikon Remote SDK, Sony Camera Remote SDK, libgphoto2 and its camera drivers, …) are packaged inside the release archives — just download, unzip and run, nothing else to install.
 
