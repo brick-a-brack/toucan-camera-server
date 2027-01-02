@@ -262,10 +262,10 @@ DELETE /peers/{id}                   — remove a peer (204, or 404 if unknown)
 - **Live view / capture**: `get_live_view_frame` uses `capture_preview()` (no shutter actuation); `capture_photo` uses `capture_image()` + in-memory download (JPEG only — make sure the body is in a JPEG image-quality mode).
 - Unit tests for the pure logic (key mapping, the auto/bulb/RAW heuristics incl. localized labels, Canon deferral) live in the file's `#[cfg(test)]` module; run with `cargo test --features backend-gphoto2`.
 
-### PTP backend (SDK-free, Canon EOS and Nikon)
+### PTP backend (SDK-free, Canon EOS, Nikon and Sony)
 - Source: `src/backends/ptp/` (layers and how to add a vendor: its `README.md`). `backend_id()` is `"ptp"`, gated behind `backend-ptp`.
 - **Extending it**: a brand is an implementation of the `Driver` trait (default methods = "not supported", overridden as needed) plus an entry in `VENDORS`. Differences between bodies of a brand are data in its `Quirks`, never model-name tests scattered in the code. Nothing vendor-specific belongs outside the vendor's module.
-- **Coexistence**: brands served by an SDK backend of the same build are skipped (`served_by_sdk`), so with `backend-canon` this backend lists no Canon body, and with `backend-nikon-zs2` (Windows / macOS) no Nikon one. Against gphoto2, `dedup_priority()` = 5 wins.
+- **Coexistence**: brands served by an SDK backend of the same build are skipped (`served_by_sdk`), so with `backend-canon` this backend lists no Canon body, with `backend-nikon-zs2` (Windows / macOS) no Nikon one, and with `backend-sony` no Sony one. Against gphoto2, `dedup_priority()` = 5 wins.
 - **One thread per camera** (`connection.rs`), owning the session and the driver; it polls events every 250 ms, even under live view, and sends a keep-alive every 30 s. After a transport error the camera is probed once: silent means disconnected.
 - **Windows goes through WPD** (`transport/wpd.rs`): the stock MTP driver owns the device *and the PTP session*, which outlives our process. Linux and macOS claim the USB interface.
 - **A killed server leaves a Canon body in remote mode**, where it reports only changes and never its full state. `open` detects that (no exposure mode received), leaves remote mode and enters it again.
@@ -276,7 +276,10 @@ DELETE /peers/{id}                   — remove a peer (204, or 404 if unknown)
 - **Nikon image formats have two numberings** (`values::jpeg_qualities`), told apart by the presence of a value above 7. Do not read a code without the list.
 - **Nikon capture**: `RECORDING_MEDIA` = 1 (camera memory) for the session, back to the card on `close`. Bodies refuse a capture with autofocus during live view, so `AF_DRIVE` runs first and the capture goes without AF. Every picture in memory is deleted, including those from the body's own button: leftovers block shooting and live view.
 - **The header of `GetLiveViewImageEx` is big-endian**, unlike the rest of PTP. Pan and tilt move the focus point, which the magnified area follows.
-- Tests: `canon/tests.rs` and `nikon/tests.rs` (scripted bodies) and `tests/ptp_simulator.rs` (ignored; fake-camera simulator, real USB stack).
+- **Sony bodies must be in PC Remote mode**; otherwise they lack the operations `sony::driver` requires and are not listed. On Windows they must be on the system's MTP driver: the libusbK driver that comes with Sony's SDK hides them from WPD.
+- **Sony properties are read all at once** (`GET_ALL_PROPERTIES`), at each request. Enumerations have a second list on recent bodies, the one that counts. A write is acknowledged before it applies, so `change` waits for the value to show.
+- **Sony capture**: half press, wait for `FOCUS_INDICATION`, full press, then wait for `PICTURES` to have its high bit (`PICTURES_READY`) — reading the picture object without it crashes real bodies. Nothing says why a shot did not happen, hence the checks made up front and a timeout based on the exposure. Many bodies ignore the shutter during the first 3 s (`WARM_UP`).
+- Tests: `canon/tests.rs`, `nikon/tests.rs` and `sony/tests.rs` (scripted bodies) and `tests/ptp_simulator.rs` (ignored; fake-camera simulator, real USB stack).
 
 ## Canon SDK
 - SDK files live in `external/EDSDK/` (git-ignored).
@@ -318,6 +321,8 @@ src/
       transport/      — wpd.rs (Windows, stock MTP driver), usb.rs (Linux / macOS)
       canon/          — Canon EOS driver, its datasets (records.rs) and tests
       nikon/          — Nikon driver, its datasets (records.rs), codes (values.rs) and tests
+      sony/           — Sony driver, same layout
+      parameters.rs   — labels and controls shared by Nikon and Sony
     gphoto2/
       mod.rs          — libgphoto2 backend (PTP/USB cameras): param curation,
                         LC_ALL=C labels, keep-alive thread, Canon deferral to EDSDK

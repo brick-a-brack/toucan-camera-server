@@ -189,7 +189,7 @@ pub enum Form {
 /// The DevicePropDesc dataset of an integer property.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Property {
-    data_type: u16,
+    pub data_type: u16,
     /// Whether the host may change it at the moment.
     pub settable: bool,
     pub current: i64,

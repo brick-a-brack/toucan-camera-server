@@ -4,40 +4,6 @@
 pub const FIRST_SPECIAL_SHUTTER: i64 = 0xFFFF_FFFD;
 pub const WB_COLOR_TEMPERATURE: i64 = 0x8012;
 
-pub fn aperture(hundredths: i64) -> String {
-    format!("f/{}", hundredths as f64 / 100.0)
-}
-
-/// Numerator in the high half, denominator in the low one.
-pub fn shutter(code: i64) -> String {
-    match (code >> 16 & 0xFFFF, code & 0xFFFF) {
-        (_, 0) => format!("{code:#x}"),
-        (n, 1) => format!("{n}s"),
-        (1, d) => format!("1/{d}"),
-        (n, d) if n > d => format!("{:.1}s", n as f64 / d as f64),
-        (n, d) => format!("1/{:.1}", d as f64 / n.max(1) as f64),
-    }
-}
-
-/// Thousandths of a stop, thirds being truncated.
-pub fn compensation(code: i64) -> String {
-    let (stops, rest) = (code.abs() / 1000, code.abs() % 1000);
-    let fraction = match rest {
-        0 => "",
-        333 => "⅓",
-        500 => "½",
-        666 | 667 => "⅔",
-        _ => return format!("{:+.1}", code as f64 / 1000.0),
-    };
-    let sign = match code.signum() {
-        0 => return "0".into(),
-        1 => '+',
-        _ => '-',
-    };
-    let stops = if stops == 0 { String::new() } else { stops.to_string() };
-    format!("{sign}{stops}{fraction}")
-}
-
 pub fn white_balance(code: i64) -> String {
     let label = match code {
         1 => "Manual",
@@ -140,14 +106,6 @@ pub fn live_view_obstacle(condition: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn labels() {
-        assert_eq!([560, 1600, 180].map(aperture), ["f/5.6", "f/16", "f/1.8"]);
-        let speeds = [0x1_00FA, 0x1E_0001, 13 << 16 | 10, 10 << 16 | 13];
-        assert_eq!(speeds.map(shutter), ["1/250", "30s", "1.3s", "1/1.3"]);
-        assert_eq!([0, 333, -1666, 5000, -500].map(compensation), ["0", "+⅓", "-1⅔", "+5", "-½"]);
-    }
 
     #[test]
     fn jpeg_qualities_in_both_numberings() {

@@ -86,6 +86,12 @@ const VENDORS: &[Vendor] = &[
         served_by_sdk: cfg!(all(feature = "backend-nikon-zs2", any(windows, target_os = "macos"))),
         driver: super::nikon::driver,
     },
+    Vendor {
+        usb_id: 0x054C,
+        name: super::sony::name,
+        served_by_sdk: cfg!(feature = "backend-sony"),
+        driver: super::sony::driver,
+    },
 ];
 
 pub fn vendor(usb_id: u16) -> Option<&'static Vendor> {

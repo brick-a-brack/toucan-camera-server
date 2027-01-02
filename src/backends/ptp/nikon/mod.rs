@@ -14,6 +14,7 @@ mod values;
 use std::time::{Duration, Instant};
 
 use super::driver::Driver;
+use super::parameters::{aperture, compensation, focus_switch, options, parse_value, shutter};
 use super::protocol::{object_format, op as ptp, rc, DeviceInfo, Form, Property, PtpError, FORMAT_JPEG};
 use super::session::Session;
 use crate::camera::{CameraParameter, ParameterOption, ParameterType};
@@ -129,7 +130,7 @@ const CHOICES: &[Choice] = &[
         param_type: ParameterType::Aperture,
         prop: prop::APERTURE,
         ordered: true,
-        label: values::aperture,
+        label: aperture,
         // 0 is the only value without a lens.
         keep: |v| v > 0,
     },
@@ -137,14 +138,14 @@ const CHOICES: &[Choice] = &[
         param_type: ParameterType::ShutterSpeed,
         prop: prop::SHUTTER,
         ordered: true,
-        label: values::shutter,
+        label: shutter,
         keep: |v| v < values::FIRST_SPECIAL_SHUTTER,
     },
     Choice {
         param_type: ParameterType::ExposureCompensation,
         prop: prop::EXPOSURE_COMPENSATION,
         ordered: true,
-        label: values::compensation,
+        label: compensation,
         keep: |_| true,
     },
     Choice {
@@ -155,14 +156,6 @@ const CHOICES: &[Choice] = &[
         keep: |_| true,
     },
 ];
-
-fn parse_value(value: &str) -> Result<i64, PtpError> {
-    value.parse().map_err(|_| PtpError::Other(format!("invalid value: {value}")))
-}
-
-fn options(values: impl IntoIterator<Item = i64>, label: fn(i64) -> String) -> Vec<ParameterOption> {
-    values.into_iter().map(|v| ParameterOption { label: label(v), value: v.to_string() }).collect()
-}
 
 /// Says in plain words why the camera refused to take a picture.
 fn shooting_error(e: PtpError) -> PtpError {
@@ -471,21 +464,9 @@ impl Nikon {
         if !manual {
             self.autofocus = Some(p.current);
         }
-        let modes: Vec<i64> = p.options().iter().copied().filter(|m| !values::is_manual_focus(*m)).collect();
-        let Some(first) = modes.first().copied() else { return Ok(Vec::new()) };
-        Ok(vec![
-            CameraParameter::Boolean {
-                param_type: ParameterType::FocusAuto,
-                current: !manual,
-                disabled: !p.settable || !p.accepts(values::MANUAL_FOCUS),
-            },
-            CameraParameter::Select {
-                param_type: ParameterType::FocusMode,
-                current: self.autofocus.unwrap_or(first).to_string(),
-                options: options(modes, values::focus_mode),
-                disabled: manual || !p.settable,
-            },
-        ])
+        let can_be_manual = p.accepts(values::MANUAL_FOCUS);
+        let modes = p.options().iter().copied().filter(|m| !values::is_manual_focus(*m)).collect();
+        Ok(focus_switch(modes, self.autofocus, manual, p.settable, can_be_manual, values::focus_mode))
     }
 
     fn view_parameters(&self, s: &mut Session) -> Result<Vec<CameraParameter>, PtpError> {

@@ -25,9 +25,13 @@ use toucan_camera::backends::ptp::PtpBackend;
 use toucan_camera::camera::{CameraBackend, CameraError, CameraParameter, DeviceId, ParameterType};
 
 /// One body per family. Canon: classic DSLR, recent DSLR, EOS R, EOS M. Nikon: one
-/// per generation of the Z series, APS-C included.
-const MODELS: &str =
-    "EOS 600D,EOS 90D,EOS R5,EOS M50,Nikon Z 50,Nikon Z 6II,Nikon Z 9,Nikon Z5II";
+/// per generation of the Z series, APS-C included. Sony: an old compact, an Alpha
+/// from before and after 2020, a Cinema Line body.
+///
+/// On Windows, the driver that comes with Sony's SDK (libusbK) takes the Sony
+/// bodies it knows away from the system, and from this backend: all but the RX0 II.
+const MODELS: &str = "EOS 600D,EOS 90D,EOS R5,EOS M50,Nikon Z 50,Nikon Z 6II,Nikon Z 9,Nikon Z5II,\
+                      DSC-RX0M2,ILCE-7RM4,ILCE-7M4,ILME-FX3";
 
 struct Simulator(Child);
 
@@ -86,6 +90,10 @@ fn settable(p: &CameraParameter) -> Option<(ParameterType, String, Vec<String>)>
     }
 }
 
+fn is_sony(model: &str) -> bool {
+    !model.starts_with("EOS") && !model.starts_with("Nikon")
+}
+
 fn exercise(model: &str) {
     let mut simulator = Simulator::start(model);
     let backend = PtpBackend::new();
@@ -112,6 +120,10 @@ fn exercise(model: &str) {
         ParameterType::WhiteBalance,
         ParameterType::LiveViewZoom,
     ] {
+        // Sony bodies do not magnify the live view sent to the computer.
+        if wanted == ParameterType::LiveViewZoom && is_sony(model) {
+            continue;
+        }
         assert!(lists.iter().any(|(t, ..)| *t == wanted), "{wanted:?} is missing");
     }
     for (param_type, current, values) in lists {

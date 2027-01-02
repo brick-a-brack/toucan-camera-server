@@ -3,7 +3,7 @@
 //! ```text
 //! PtpBackend     CameraBackend: lists the cameras, owns the connections
 //!  └ Connection  one thread per connected camera
-//!     ├ Driver   what is specific to a vendor (`canon`, `nikon`)
+//!     ├ Driver   what is specific to a vendor (`canon`, `nikon`, `sony`)
 //!     └ Session  PTP transactions, common to every vendor
 //!        └ Transport   WPD on Windows, USB elsewhere
 //! ```
@@ -14,8 +14,10 @@ mod canon;
 mod connection;
 mod driver;
 mod nikon;
+mod parameters;
 mod protocol;
 mod session;
+mod sony;
 mod transport;
 
 use std::collections::{HashMap, HashSet};

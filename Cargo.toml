@@ -30,7 +30,7 @@ backend-nikon-zs2 = ["dep:nusb"]
 # src/backends/sony/README.md). nusb gates SDK init on USB-vendor presence (see
 # src/backends/lazy.rs), so the CrSDK is only loaded when a Sony body is plugged in.
 backend-sony = ["dep:nusb"]
-# Cameras driven over PTP, without any vendor SDK: Canon EOS and Nikon, other
+# Cameras driven over PTP, without any vendor SDK: Canon EOS, Nikon and Sony, other
 # brands plug in as drivers (see src/backends/ptp/README.md). Windows goes through
 # the stock MTP driver (WPD), Linux and macOS through USB (nusb). Brands that an
 # SDK backend of the same build already serves are left to it.

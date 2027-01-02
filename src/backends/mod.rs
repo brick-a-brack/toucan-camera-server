@@ -15,7 +15,7 @@ pub mod canon;
 #[cfg(any(feature = "backend-canon", feature = "backend-ptp"))]
 mod canon_codes;
 
-/// Cameras driven over PTP without a vendor SDK (Canon EOS, Nikon).
+/// Cameras driven over PTP without a vendor SDK (Canon EOS, Nikon, Sony).
 #[cfg(all(feature = "backend-ptp", any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub mod ptp;
 
